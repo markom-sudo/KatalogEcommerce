@@ -583,8 +583,8 @@ document.addEventListener('error', function (e) {
 }, true);
 
 /* ---------- data ---------- */
-function fetchJson(u) {
-  return fetch(u, { cache: 'no-store' }).then(function (r) {
+function fetchJson(u, mode) {
+  return fetch(u, { cache: mode || 'default' }).then(function (r) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }).then(function (d) {
@@ -653,7 +653,7 @@ function heroSlide(p, i) {
       '<div class="cta"><button class="btn btn-aqua" data-open="' + esc(p.sku) + '">Lihat detail produk</button>' + buy + '</div>' +
     '</div>' +
     '<div class="hero-art"><button class="hero-plate' + (p.foto[0] ? '' : ' noimg') + '" data-open="' + esc(p.sku) + '" aria-label="Buka detail ' + esc(p.nama) + '">' +
-      img(p.foto[0], 900, p.nama, false) + '</button></div>' +
+      img(p.foto[0], 640, p.nama, i > 0) + '</button></div>' +
   '</div>';
 }
 function renderHero() {
@@ -1029,28 +1029,57 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
 }
 
 /* ---------- start ---------- */
+/* ---------- start ---------- */
 if (window.innerWidth > 640) $('q').placeholder = 'Cari nama produk, fitur, atau SKU';
-load().then(function (d) {
-  P = d.produk.map(prep);
-  P.forEach(function (p) { BY[p.sku] = p; });
-  HERO = d.hero || HERO;
-  if (d.generated) {
-    var t = new Date(d.generated);
-    if (!isNaN(t)) $('stamp').textContent = 'Data diperbarui ' + t.getDate() + ' ' + BULAN[t.getMonth()] + ' ' + t.getFullYear();
-  }
-  renderHero(); refresh();
-  var h = decodeURIComponent((location.hash || '').slice(1));
-  if (h && BY[h]) {                 // tautan langsung: jadikan katalog sebagai entri dasar, detail di atasnya
-    history.replaceState(null, '', location.pathname + location.search);
-    openSheet(h);
-  }
-}).catch(function (err) {
+
+var LS_KEY = 'elitech_katalog_v1', shown = null;   // shown = tanda waktu data yang sedang tampil
+
+function showError(err) {
   $('hero').closest('.hero').style.display = 'none';
   $('count').textContent = '';
   $('grid').innerHTML = '<div class="empty"><b>Katalog belum bisa dimuat</b>Periksa koneksi internet Anda, lalu coba lagi.' +
     '<br><button class="btn btn-teal btn-sm" onclick="location.reload()">Muat ulang</button></div>';
   if (window.console) console.error('Katalog:', err);
-});
+}
+
+function apply(d) {
+  var gen = d.generated || '';
+  if (shown !== null && gen && shown && gen <= shown) return;   // data tidak lebih baru
+  var first = shown === null;
+  var heroChanged = JSON.stringify((d.hero || {}).skus) !== JSON.stringify(HERO.skus);
+  P = d.produk.map(prep);
+  BY = {}; P.forEach(function (p) { BY[p.sku] = p; });
+  HERO = d.hero || HERO;
+  shown = gen || '0';
+  if (gen) {
+    var t = new Date(gen);
+    if (!isNaN(t)) $('stamp').textContent = 'Data diperbarui ' + t.getDate() + ' ' + BULAN[t.getMonth()] + ' ' + t.getFullYear();
+  }
+  if (first || heroChanged) renderHero();
+  refresh();                                    // filter dan pencarian yang aktif tetap dipertahankan
+  if (first) {
+    var h = decodeURIComponent((location.hash || '').slice(1));
+    if (h && BY[h]) {
+      history.replaceState(null, '', location.pathname + location.search);
+      openSheet(h);
+    }
+  }
+}
+
+var cached = null;
+try { cached = JSON.parse(localStorage.getItem(LS_KEY)); } catch (e) {}
+if (cached && cached.produk) apply(cached);     // 1) kunjungan ulang: tampil seketika dari cache terakhir
+
+var warn = function (e) { if (window.console) console.warn('Katalog:', e); };
+var tasks = [];
+if (CONFIG.FALLBACK_JSON)                        // 2) data.json: satu domain, cepat
+  tasks.push(fetchJson(CONFIG.FALLBACK_JSON, 'no-cache').then(apply).catch(warn));
+if (CONFIG.API_URL)                              // 3) Apps Script: data terbaru, di belakang layar
+  tasks.push(fetchJson(CONFIG.API_URL, 'no-store').then(function (d) {
+    apply(d);
+    try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch (e) {}
+  }).catch(warn));
+Promise.all(tasks).then(function () { if (shown === null) showError(new Error('Tidak ada data')); });
 })();
 </script>
 </body>
